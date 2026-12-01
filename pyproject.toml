@@ -18,19 +18,26 @@ dependencies = ['python-fasthtml', 'pyinstrument', 'fastcore']
 Repository = "https://github.com/answerdotai/fh-pyinstrument"
 Documentation = "https://answerdotai.github.io/fh-pyinstrument"
 
-[project.entry-points.nbdev]
-fh_pyinstrument = "fh_pyinstrument._modidx:d"
 
+[project.entry-points.fastship]
+fh_pyinstrument = "fh_pyinstrument._modidx:d"
 [tool.setuptools.dynamic]
 version = {attr = "fh_pyinstrument.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["fh_pyinstrument"]
 
-[tool.nbdev]
-to_meta = ["export"]
-allowed_metadata_keys = ['solveit']
-allowed_cell_metadata_keys = ['solveit_ai']
-
 [tool.chkstyle]
 skip_paths = ["_modidx.py"]
+
+[tool.fastship]
+to-meta = ["export"]
+allowed-metadata-keys = ['solveit']
+allowed-cell-metadata-keys = ['solveit_ai']
+math = "dollars"
+title = "fh-pyinstrument"
+site-url = "https://answerdotai.github.io/fh-pyinstrument"
+description = "FastHTML and pyinstrument made easy"
+open-graph = true
+twitter-card = true
+toc = true
