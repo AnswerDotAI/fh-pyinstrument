@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.4
+
+### Bug Fixes
+
+- Count profile self-time once ([#11](https://github.com/AnswerDotAI/fh-pyinstrument/pull/11)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.3
 
 ### New Features
