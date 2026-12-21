@@ -8,13 +8,13 @@ Docs: https://answerdotai.github.io/fh-pyinstrument/core.md"""
 __all__ = ['ProfileEntry', 'get_trigger_name', 'ProfileMiddleware', 'profiling', 'instrument', 'load_session', 'render_session']
 
 # %% #a5f5121f
-import os,time,pickle,inspect
+import os,time,pickle
 from pathlib import Path
 from fasthtml.common import *
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware import Middleware
 from functools import wraps
-from collections import namedtuple
+from collections import Counter, namedtuple
 from contextlib import contextmanager
 from fastcore.basics import patch
 try: from rich import print
@@ -37,31 +37,20 @@ class ProfileMiddleware(BaseHTTPMiddleware):
     def _save(self, profiler):
         if not self.save_dir: return
         self.save_dir.mkdir(parents=True, exist_ok=True)
-        with open(self.save_dir/f'{time.time():.0f}.pkl', 'wb') as f: pickle.dump(profiler.last_session, f)
+        with open(self.save_dir/f'{time.time_ns()}.pkl', 'wb') as f: pickle.dump(profiler.last_session, f)
 
     async def dispatch(self, request, call_next):
-        trigger_name = get_trigger_name()
-        should_profile = request.query_params.get(trigger_name, False)
-        term = request.query_params.get("term", False)
-        if should_profile:
-            profiler = Profiler()
-            profiler.start()
-            response = await call_next(request)
-            profiler.stop()
-            self._save(profiler)
-            if term:
-                print(profiler.output_text())
-                return response
-            return HTMLResponse(profiler.output_html())
-        return await call_next(request)
+        if not request.query_params.get(get_trigger_name()): return await call_next(request)
+        with Profiler() as profiler: response = await call_next(request)
+        self._save(profiler)
+        if not request.query_params.get('term'): return HTMLResponse(profiler.output_html())
+        print(profiler.output_text())
+        return response
 
 # %% #a610e1ca
 @contextmanager
 def profiling():
-    p = Profiler()
-    p.start()
-    try: yield p
-    finally: p.stop()
+    with Profiler() as p: yield p
 
 # %% #73ea7819
 def instrument(route_handler):
@@ -81,73 +70,56 @@ def load_session(path):
 # %% #23f2c171
 ProfileEntry = namedtuple('ProfileEntry', 'time func file line')
 
-def _matches(fp, paths): return not paths or any(p in fp for p in paths)
+def _samples(frame):
+    if frame is None: return
+    if (t:=frame.total_self_time)>0: yield frame,t
+    # The parent's total_self_time already includes [self] and [await].
+    for child in frame.children:
+        if not child.is_synthetic: yield from _samples(child)
 
-def _walk_frames(frame, fn, **kwargs):
-    fn(frame, **kwargs)
-    for c in frame.children: _walk_frames(c, fn, **kwargs)
+def _stack(frame):
+    if frame is None: return
+    yield from _stack(frame.parent)
+    yield frame
+
+def _matches(f, paths): return not paths or any(p in (f.file_path or '') for p in paths)
+
+def _entries(samples, paths, n):
+    times = Counter()
+    for f,t in samples:
+        if _matches(f, paths): times[f.function, f.file_path or '', f.line_no] += t
+    return [ProfileEntry(t,*key) for key,t in times.most_common()[:n]]
 
 # %% #b5175799
 @patch
 def flat(self:Session, paths=None, n=20):
     "Aggregate self-time by function, optionally filtered by file path substrings."
-    acc = {}
-    def _acc(frame):
-        fp,st = frame.file_path or '',frame.total_self_time
-        if st > 0 and _matches(fp, paths):
-            k = (frame.function, fp, frame.line_no)
-            acc[k] = acc.get(k, 0) + st
-    _walk_frames(self.root_frame(), _acc)
-    res = sorted([ProfileEntry(t, f, fp, ln) for (f,fp,ln),t in acc.items()], key=lambda o: -o.time)
-    return res[:n]
+    return _entries(_samples(self.root_frame()), paths, n)
 
 # %% #9bcfbf25
 @patch
 def callers(self:Session, func_name, paths=None, n=10):
     "Find which functions call `func_name` and how much time they contribute."
-    acc = {}
-    def _acc(frame, parent=None):
-        fp = frame.file_path or ''
-        if frame.function == func_name and frame.total_self_time > 0 and parent:
-            pfp = parent.file_path or ''
-            if _matches(pfp, paths):
-                k = (parent.function, pfp, parent.line_no)
-                acc[k] = acc.get(k, 0) + frame.total_self_time
-        for c in frame.children: _acc(c, parent=frame)
-    _acc(self.root_frame())
-    res = sorted([ProfileEntry(t, f, fp, ln) for (f,fp,ln),t in acc.items()], key=lambda o: -o.time)
-    return res[:n]
+    parents = ((f.parent,t) for f,t in _samples(self.root_frame()) if f.function==func_name and f.parent)
+    return _entries(parents, paths, n)
 
 # %% #cd8bb4cb
 @patch
 def callees(self:Session, func_name, paths=None, n=10):
     "Find what `func_name` spends its time calling."
-    acc = {}
-    def _acc(frame, inside=False):
-        fp = frame.file_path or ''
-        if frame.function == func_name: inside = True
-        if inside and frame.total_self_time > 0 and frame.function != func_name and _matches(fp, paths):
-            k = (frame.function, fp, frame.line_no)
-            acc[k] = acc.get(k, 0) + frame.total_self_time
-        for c in frame.children: _acc(c, inside)
-    _acc(self.root_frame())
-    res = sorted([ProfileEntry(t, f, fp, ln) for (f,fp,ln),t in acc.items()], key=lambda o: -o.time)
-    return res[:n]
+    descendants = ((f,t) for f,t in _samples(self.root_frame())
+                   if f.function!=func_name and any(p.function==func_name for p in _stack(f.parent)))
+    return _entries(descendants, paths, n)
 
 # %% #049ea6b6
 @patch
 def hot_paths(self:Session, paths=None, n=10, depth=8):
     "Top call stacks by cumulative time, filtered to frames matching `paths`."
-    stacks = {}
-    def _collect(frame, stack=()):
-        fp = frame.file_path or ''
-        if _matches(fp, paths): stack = stack + (f"{frame.function} {Path(fp).name}:{frame.line_no}",)
-        if frame.total_self_time > 0 and stack:
-            trimmed = stack[-depth:]
-            stacks[trimmed] = stacks.get(trimmed, 0) + frame.total_self_time
-        for c in frame.children: _collect(c, stack)
-    _collect(self.root_frame())
-    return sorted([(t, ' → '.join(s)) for s,t in stacks.items()], key=lambda o: -o[0])[:n]
+    stacks = Counter()
+    for frame,t in _samples(self.root_frame()):
+        path = tuple(f"{f.function} {Path(f.file_path or '').name}:{f.line_no}" for f in _stack(frame) if _matches(f, paths))
+        if path: stacks[path[-depth:]] += t
+    return [(t, ' → '.join(path)) for path,t in stacks.most_common()[:n]]
 
 # %% #d0e08de7
 def render_session(sess, text=True, show_all=False, short_mode=True):
