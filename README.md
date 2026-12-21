@@ -25,7 +25,7 @@ from fasthtml.common import *
 from fh_pyinstrument import ProfileMiddleware
 
 app, rt = fast_app()
-app.add_middleware(ProfileMiddleware, save_dir='/tmp/profiles')
+app.add_middleware(ProfileMiddleware, save_dir='profiles')
 
 @rt
 def index(): return Titled('Hello, profiler!')
@@ -81,16 +81,16 @@ def index(): return Titled('Hello, profiler!')
 Pass `save_dir` to the middleware to pickle each profiled request's session to disk:
 
 ```python
-app.add_middleware(ProfileMiddleware, save_dir='/tmp/profiles')
+app.add_middleware(ProfileMiddleware, save_dir='profiles')
 ```
 
-Each request with `?profile=1` now saves a `.pkl` file alongside the HTML view. Load it later for analysis:
+Each request with `?profile=1` saves a `.pkl` file. Load only trusted profiles: unpickling a file can run code. To inspect the most recent request:
 
 ```python
 from pathlib import Path
 from fh_pyinstrument import load_session, render_session
 
-sess = load_session(sorted(Path('/tmp/profiles').glob('*.pkl'))[-1])
+sess = load_session(sorted(Path('profiles').glob('*.pkl'))[-1])
 print(render_session(sess))
 ```
 
@@ -141,14 +141,15 @@ A `Session` contains a tree of `Frame` objects. The key attributes on `Frame`:
 | `line_no` | Line number |
 | `children` | List of child frames |
 | `time` | Total time including children |
-| `total_self_time` | Time in this function only (excluding children) |
+| `total_self_time` | Time in this function, including synthetic children such as `[self]` and `[await]` |
+| `is_synthetic` | Whether pyinstrument added this frame to describe the profile rather than a function call |
 | `absorbed_time` | Time hidden by pyinstrument's grouping |
 | `is_application_code` | Whether pyinstrument considers this app code |
 
 Walking the tree manually:
 
 ```python
-from pyinstrument.session import Session
+from fh_pyinstrument import load_session
 
 sess = load_session('profile.pkl')
 root = sess.root_frame()
@@ -157,9 +158,10 @@ print(f'Duration: {sess.duration:.2f}s')
 def walk(frame, depth=0):
     if frame.total_self_time > 0.01:
         print(f'{"  "*depth}{frame.total_self_time*1000:.0f}ms  {frame.function}  {frame.file_path}:{frame.line_no}')
-    for c in frame.children: walk(c, depth+1)
+    for c in frame.children:
+        if not c.is_synthetic: walk(c, depth+1)
 
-walk(root)
+if root: walk(root)
 ```
 
 You can also render a session directly without going through `Profiler`:
