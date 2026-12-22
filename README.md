@@ -78,19 +78,19 @@ def index(): return Titled('Hello, profiler!')
 
 ## Saving and analysing sessions
 
-Pass `save_dir` to the middleware to pickle each profiled request's session to disk:
+Set `save_dir` to keep a profile for each request you measure:
 
 ```python
 app.add_middleware(ProfileMiddleware, save_dir='profiles')
 ```
 
-Each request with `?profile=1` saves a `.pkl` file. Load only trusted profiles: unpickling a file can run code. To inspect the most recent request:
+Each request with `?profile=1` saves a `.pyisession` file in Pyinstrument's native JSON format. To inspect the latest session:
 
 ```python
 from pathlib import Path
 from fh_pyinstrument import load_session, render_session
 
-sess = load_session(sorted(Path('profiles').glob('*.pkl'))[-1])
+sess = load_session(sorted(Path('profiles').glob('*.pyisession'))[-1])
 print(render_session(sess))
 ```
 
@@ -151,7 +151,7 @@ Walking the tree manually:
 ```python
 from fh_pyinstrument import load_session
 
-sess = load_session('profile.pkl')
+sess = load_session('profile.pyisession')
 root = sess.root_frame()
 print(f'Duration: {sess.duration:.2f}s')
 

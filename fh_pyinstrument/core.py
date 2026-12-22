@@ -8,7 +8,7 @@ Docs: https://answerdotai.github.io/fh-pyinstrument/core.md"""
 __all__ = ['ProfileEntry', 'get_trigger_name', 'ProfileMiddleware', 'profiling', 'instrument', 'load_session', 'render_session']
 
 # %% #a5f5121f
-import os,time,pickle
+import os, time
 from pathlib import Path
 from fasthtml.common import *
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -37,7 +37,7 @@ class ProfileMiddleware(BaseHTTPMiddleware):
     def _save(self, profiler):
         if not self.save_dir: return
         self.save_dir.mkdir(parents=True, exist_ok=True)
-        with open(self.save_dir/f'{time.time_ns()}.pkl', 'wb') as f: pickle.dump(profiler.last_session, f)
+        profiler.last_session.save(self.save_dir/f'{time.time_ns()}.pyisession')
 
     async def dispatch(self, request, call_next):
         if not request.query_params.get(get_trigger_name()): return await call_next(request)
@@ -63,8 +63,8 @@ def instrument(route_handler):
 
 # %% #8adfe620
 def load_session(path):
-    "Load a saved pyinstrument session and return a renderer-ready object."
-    with open(path, 'rb') as f: return pickle.load(f)
+    "Load a Pyinstrument session from a `.pyisession` JSON file."
+    return Session.load(path)
 
 
 # %% #23f2c171
